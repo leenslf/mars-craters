@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Ordered upwind on a Mars crater</title>
+<meta name="claude:search" content="Simple step-by-step animation of the Ordered Upwind Method (OUM) on a flat 13 by 9 crater grid, where climbing, descending and level moves have different costs. Cost spreads from Goal to Start through cell centers and corners, then the blue OUM route is drawn beside an optional dashed orange FMM route. A table shows each move's altitude difference, category, cost and status.">
+<style>
+:root{--a:#2b56cf;--ink:#1c241d;--mute:#5b6159;--line:#e3e6e0}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:#fff;color:var(--ink);color-scheme:light;font:17px/1.4 -apple-system,"Segoe UI",Helvetica,Arial,sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:1400px;margin:auto;padding:20px;display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:8px 36px;align-items:start}
+h1{grid-column:1/-1;font-size:26px;line-height:1.15;margin:0 0 6px;font-weight:600}
+svg{display:block;width:100%;height:auto}
+.key{display:flex;flex-wrap:wrap;gap:4px 18px;font-size:15px;color:var(--mute);margin:4px 0 12px 3%}
+.key span{display:inline-flex;align-items:center;gap:7px}.key i{width:18px;height:18px;flex:none}
+.seek{display:flex;align-items:center;gap:14px;margin:0 0 10px 3%;font-size:15px;color:var(--mute)}
+.seek input{flex:1;height:32px;margin:0;accent-color:var(--a);cursor:pointer}.seek output{min-width:7.5em;text-align:right;white-space:nowrap}
+.btn{display:flex;flex-wrap:wrap;gap:8px;margin-left:3%}
+button{font:inherit;min-height:44px;padding:0 16px;border:1px solid #b5bab3;border-radius:6px;background:#fff;color:inherit;cursor:pointer}
+button:disabled{color:#73796f;border-color:var(--line);cursor:default}
+#play:not(:disabled){background:var(--ink);border-color:var(--ink);color:#fff}
+:focus-visible{outline:3px solid #8fb0f0;outline-offset:2px}
+ol{list-style:none;margin:0;padding:0}
+ol li{padding:3px 0 3px 12px;border-left:3px solid var(--line);color:var(--mute)}
+ol li.on{border-color:var(--a);color:var(--ink);font-weight:600}
+#now{display:flex;justify-content:space-between;gap:12px;margin:10px 0 4px;font-size:20px;font-weight:600}
+#now b{color:var(--a)}
+table{border-collapse:collapse;width:100%;table-layout:fixed;font-size:16px}
+th,td{padding:0 4px;height:30px;text-align:right;font-weight:400;border-bottom:1px solid var(--line);white-space:nowrap}
+thead th{color:var(--mute);font-size:14px;line-height:1.2;height:44px;vertical-align:bottom;padding-bottom:5px;white-space:normal}
+tr>:first-child{text-align:left;padding-left:8px}tr>:last-child{width:18%}tr>:nth-child(4){width:18%;text-align:left;padding-left:14px}
+tr.cur td{background:var(--a);color:#fff}tr.hot td{background:#e6ecfb}
+  .scroll{overflow-x:auto}
+#eq{min-height:4.2em;margin:10px 0 0}
+.rate{margin:12px 0 0;font-size:16px}.rate b{white-space:nowrap}
+label{display:inline-flex;align-items:center;gap:8px;min-height:44px;margin-left:8px;cursor:pointer}label input{width:20px;height:20px;accent-color:#bb4a22;margin:0}
+@media(max-width:900px){main{grid-template-columns:minmax(0,1fr);padding:14px}h1{font-size:22px}}
+@media(max-width:600px){table{font-size:15px;min-width:500px}tr>:first-child{padding-left:4px}button{padding:0 11px}}
+</style>
+</head>
+<body>
+<main>
+<h1>OUM:</h1>
+<section aria-label="Map">
+  <svg id="map" viewBox="-40 0 1290 902" role="img" aria-label="Crater grid showing the accumulated cost of each cell"></svg>
+  <div class="key" id="key"></div>
+  <div class="seek"><input type="range" id="seek" min="1" value="1" step="1" aria-label="Step"><output id="seekn" for="seek"></output></div>
+  <div class="btn"><button id="play">Play</button><button id="pause">Pause</button><button id="back">Back</button><button id="step">Step</button><button id="reset">Reset</button><label><input type="checkbox" id="ref" checked>FMM path</label></div>
+</section>
+<section aria-label="Calculation">
+  <ol id="stages"></ol>
+  <p class="rate">Cost of a move = distance + rate × altitude difference.<br><b>↑ Ascending: rate 3</b> &nbsp; <b>↓ Descending: rate 1</b> &nbsp; <b>→ Flat: distance only</b></p>
+  <div id="now"><span></span><span></span></div>
+  <div class="scroll"><table>
+    <thead><tr><th>Current node</th><th>Neighbor node</th><th>Elev. diff.</th><th>Movement</th><th>Local cost</th><th>Tentative T</th><th>Status</th></tr></thead>
+    <tbody id="tb"></tbody>
+  </table></div>
+  <p id="eq"></p>
+</section>
+</main>
+<script>
+{
+/* World: identical to simulation 1 */
+const NX=13,NY=9,N=NX*NY,S=96,START=4*NX+0,GOAL=4*NX+8;
+const X=i=>i%NX,Y=i=>i/NX|0,id=(x,y)=>x<0||y<0||x>=NX||y>=NY?-1:y*NX+x;
+// Uneven depth levels, from the center outward. The crater is wider than it is tall, so rows cross levels faster than columns.
+const LEVELS=[16,11,10,9,5,3,0],ROWLEVEL=[0,1,3,5,6];
+const depth=(x,y)=>LEVELS[Math.min(6,Math.max(Math.abs(x-6),ROWLEVEL[Math.abs(y-4)]??6))];
+const FILL={0:'#ebf1e1',3:'#eee0c6',5:'#e0cb9f',9:'#cdb27f',10:'#b79867',11:'#a08256',16:'#6b5133'};
+const f1=v=>isFinite(v)?v.toFixed(1):'∞';
+
+/* Nodes: cell centers (0..N-1) and cell corners (N onward). A corner's elevation is the mean of the cells that touch it. */
+const M=N+(NX+1)*(NY+1),corner=(a,b)=>N+b*(NX+1)+a; // corner (a,b) is the top-left corner of cell (a,b)
+const pos=i=>i<N?[X(i),Y(i)]:[(i-N)%(NX+1)-.5,((i-N)/(NX+1)|0)-.5];
+const touching=i=>{const[x,y]=pos(i),a=x+.5,b=y+.5;return[id(a-1,b-1),id(a,b-1),id(a,b),id(a-1,b)].filter(j=>j>=0)};
+const Z=Array.from({length:M},(_,i)=>{if(i<N)return-depth(X(i),Y(i));const t=touching(i);return-t.reduce((s,j)=>s+depth(X(j),Y(j)),0)/t.length});
+const links=i=>{if(i>=N)return touching(i);const x=X(i),y=Y(i);return[id(x,y-1),corner(x+1,y),id(x+1,y),corner(x+1,y+1),id(x,y+1),corner(x,y+1),id(x-1,y),corner(x,y)].filter(j=>j>=0)};
+const xy=i=>{const[x,y]=pos(i);return`(${x+1}, ${y+1})`};
+
+/* Directional cost of the robot moving from node p to node q */
+const RATE={up:3,down:1,flat:0},ARROW={up:'↑',down:'↓',flat:'→'},NAME={up:'Ascending',down:'Descending',flat:'Flat'};
+const dist=(p,q)=>{const[a,b]=pos(p),[c,d]=pos(q);return Math.hypot(a-c,b-d)};
+const kind=(p,q)=>Z[q]>Z[p]+1e-9?'up':Z[q]<Z[p]-1e-9?'down':'flat';
+const move=(p,q)=>dist(p,q)+RATE[kind(p,q)]*Math.abs(Z[q]-Z[p]);
+const dz=v=>{const t=Math.abs(v),n=Number.isInteger(t)?''+t:t.toFixed(2).replace(/0$/,'');return t<1e-9?'0':(v>0?'+':'−')+n};
+
+/* Propagation from GOAL. The robot will travel the other way, so an update from current node q to neighbor p uses move(p,q). */
+const T=Array(M).fill(Infinity),st=Array(M).fill(0),from=Array(M).fill(-1),F=[];
+const STAGES=['Find the neighboring cells and corners','Classify each move: ascending, descending or flat','Add that move’s cost to get the tentative cost','Accept the candidate with the lowest cost','Repeat until the wavefront reaches Start'];
+const DETAIL=3;
+const push=o=>F.push({T:[...T],st:[...st],rows:[],hot:-1,path:0,eq:'',...o});
+// row: q current node, p neighbor, t tentative cost, s status, lv how much of the row to show
+const low=()=>{let k=-1;for(let i=0;i<M;i++)if(st[i]===1&&(k<0||T[i]<T[k]-1e-9))k=i;return k};
+T[GOAL]=0;st[GOAL]=2;
+push({stage:-1,cur:GOAL,eq:'Goal starts at cost 0. The search runs from Goal, but each move is priced in the direction the robot will travel, toward Goal.'});
+let cur=GOAL;
+for(let n=0;cur!==START;n++){
+  const L=links(cur),js=L.filter(j=>st[j]!==2),rows=(lv)=>L.map(p=>({q:cur,p,lv,s:st[p]===2?'Accepted':'Candidate'}));
+  const old=js.map(j=>T[j]);js.forEach(j=>st[j]=1);
+  if(n<DETAIL){push({stage:0,cur,js,rows:rows(1),eq:`${js.length} nodes next to ${xy(cur)} are not accepted yet.`});
+    push({stage:1,cur,js,rows:rows(2),arrows:1,eq:'Compare elevations along the robot’s move, from the neighbor to the current node.'})}
+  const res=rows(3);let hot=-1,best=Infinity;
+  js.forEach((p,i)=>{const t=T[cur]+move(p,cur),r=res.find(o=>o.p===p);r.t=t;
+    if(t<T[p]-1e-9){r.s=isFinite(old[i])?'Lowered':'Added';T[p]=t;from[p]=cur}else r.s='Kept old';
+    if(r.s!=='Kept old'&&t<best){best=t;hot=res.indexOf(r)}});
+  let eq='No neighbor gets a lower cost from here.';
+  if(hot>=0){const p=res[hot].p,k=kind(p,cur);eq=`Best here, ${xy(p)}: T = ${f1(T[cur])} + ${f1(move(p,cur))} = <b>${f1(best)}</b>.`;
+    // same two nodes, both directions, using the steepest neighbor in view
+    const s=js.reduce((a,b)=>Math.abs(Z[b]-Z[cur])>Math.abs(Z[a]-Z[cur])?b:a);
+    if(n<DETAIL&&kind(s,cur)!=='flat')eq+=`<br>Between ${xy(s)} and ${xy(cur)}, the robot pays ${f1(move(s,cur))} one way and ${f1(move(cur,s))} the other. FMM allows only one cost.`}
+  push({stage:n<DETAIL?2:4,cur,js,rows:res,hot,arrows:n<DETAIL,eq});
+  const k=low();
+  if(n<DETAIL){const band=[];for(let i=0;i<M;i++)if(st[i]===1)band.push(i);band.sort((a,b)=>a===k?-1:b===k?1:T[a]-T[b]);st[k]=2;
+    push({stage:3,cur:k,rows:band.slice(0,8).map(p=>({q:from[p],p,lv:3,t:T[p],s:p===k?'Accepted':'Candidate',main:p===k})),eq:`${xy(k)} has the lowest cost of all ${band.length} candidates, so ${f1(T[k])} is final. It is the next current node.`})}
+  else st[k]=2;
+  cur=k;
+}
+push({stage:4,cur:START,rows:[{q:from[START],p:START,lv:3,t:T[START],s:'Accepted',main:true}],eq:`The wavefront has reached Start. The cheapest directional route costs <b>${f1(T[START])}</b>.`});
+
+/* OUM route: each node remembers the neighbor that gave its best cost */
+const path=[START];while(path[path.length-1]!==GOAL)path.push(from[path[path.length-1]]);
+/* FMM route from simulation 1, cell by cell, priced with this simulation's directional costs */
+const FMM=[[0,4],[1,4],[2,4],[3,4],[4,4],[5,3],[6,3],[7,3],[8,4]].map(p=>id(...p));
+let fmmCost=0;for(let i=1;i<FMM.length;i++){const p=FMM[i-1],q=FMM[i];if(X(p)!==X(q)&&Y(p)!==Y(q)){const c=corner(Math.max(X(p),X(q)),Math.max(Y(p),Y(q)));fmmCost+=move(p,c)+move(c,q)}else fmmCost+=move(p,q)}
+for(let i=1;i<path.length;i++){const end=i===path.length-1,rows=[];for(let j=Math.max(1,i-7);j<=i;j++)rows.push({q:path[j],p:path[j-1],lv:3,t:T[path[j-1]],s:j===i?'Moving':'Traveled',main:j===i});
+  push({stage:5,cur:path[i],path:i+1,rows,eq:end?`With directional costs, the OUM route costs <b>${f1(T[START])}</b> and the FMM route costs <b>${f1(fmmCost)}</b>. FMM gives each cell one cost, so it cannot see that climbing up from altitude −11 is expensive.`:'The robot follows the best move stored at each node.'})}
+
+/* Renderer: same map as simulation 1 */
+const $=i=>document.getElementById(i),AX=48,AY=48,BLUE='#2b56cf',ORANGE='#bb4a22';
+const at=i=>{const[x,y]=pos(i);return[x*S+AX,y*S+AY]};
+$('stages').innerHTML=STAGES.map((s,i)=>`<li>${i+1}. ${s}</li>`).join('');
+$('key').innerHTML='<span>Altitude:</span>'+[['0 (flat)',FILL[0],'#8b9088'],...[3,5,9,10,11,16].map(d=>['−'+d,FILL[d]])].map(([t,c,b])=>`<span><i style="background:${c};${b?`border:1px solid ${b}`:''}"></i>${t}</span>`).join('')+
+ '<span><i style="background:var(--a)"></i>Current node</span><span><i style="border:2.5px dashed var(--a)"></i>Candidate cell</span><span><i style="width:12px;height:12px;border-radius:50%;border:2.5px solid var(--a)"></i>Candidate corner</span><span><i style="width:28px;height:14px;background:linear-gradient(var(--a),var(--a)) center/100% 4px no-repeat;display:grid;place-items:center"><i style="width:12px;height:12px;border-radius:50%;background:#fff;border:3px solid var(--a)"></i></i>Route node</span>';
+const txt=(x,y,t,o='')=>`<text x="${x}" y="${y}" ${o}>${t}</text>`;
+function map(f){let s='',nums='';const js=f.js||[];
+  for(let i=0;i<N;i++){const x=X(i)*S,y=Y(i)*S,d=depth(X(i),Y(i)),on=i===f.cur&&!f.path,tr=f.st[i]===1,j=js.includes(i);
+    s+=`<rect x="${x+2}" y="${y+2}" width="92" height="92" fill="${on?BLUE:FILL[d]}"/>`;
+    if(tr&&!on)s+=`<rect x="${x+6}" y="${y+6}" width="84" height="84" fill="#fff" fill-opacity="${j?.75:.35}" stroke="${BLUE}" stroke-width="${j?6:3}" stroke-dasharray="12 8"/>`;
+    if(isFinite(f.T[i]))nums+=txt(x+11,y+30,f1(f.T[i]),`font-size="27" font-weight="${on||tr?600:500}" fill="${on||(d===16&&!tr)?'#fff':tr?'#17338c':'#1c241d'}" ${f.path?`stroke="${FILL[d]}" stroke-width="8" stroke-linejoin="round" paint-order="stroke"`:''}`);
+    if(f.arrows&&j)nums+=txt(x+76,y+33,ARROW[kind(i,f.cur)],'font-size="32" font-weight="700" fill="#17338c" text-anchor="middle"')}
+  if(!f.path)for(let i=N;i<M;i++){if(!f.st[i])continue;const[a,b]=pos(i),x=a*S+48,y=b*S+48,on=i===f.cur,j=js.includes(i);
+    s+=on?`<circle cx="${x}" cy="${y}" r="19" fill="${BLUE}" stroke="#fff" stroke-width="4"/>`:f.st[i]===2?`<circle cx="${x}" cy="${y}" r="5" fill="${BLUE}"/>`:`<circle cx="${x}" cy="${y}" r="${j?11:8}" fill="#fff" stroke="${BLUE}" stroke-width="${j?5:3}"/>`}
+  for(let i=0;i<NX;i++)s+=txt(i*S+48,892,i+1,'font-size="23" fill="#5b6159" text-anchor="middle"');
+  for(let i=0;i<NY;i++)s+=txt(-18,i*S+56,i+1,'font-size="23" fill="#5b6159" text-anchor="middle"');
+  if(f.path){if($('ref').checked)s+=`<polyline points="${FMM.map(at).join(' ')}" fill="none" stroke="#fff" stroke-width="14" stroke-linejoin="round"/><polyline points="${FMM.map(at).join(' ')}" fill="none" stroke="${ORANGE}" stroke-width="9" stroke-dasharray="22 13" stroke-linejoin="round"/>`;
+    const P=path.slice(0,f.path).map(at).join(' ');s+=`<polyline points="${P}" fill="none" stroke="#fff" stroke-width="17" stroke-linejoin="round"/><polyline points="${P}" fill="none" stroke="${BLUE}" stroke-width="9" stroke-linejoin="round"/>`;
+    for(const i of path.slice(0,f.path)){const[x,y]=at(i);s+=`<circle cx="${x}" cy="${y}" r="9" fill="#fff" stroke="${BLUE}" stroke-width="5"/>`}}
+  for(const i of[START,GOAL]){const[x,y]=at(i);s+=`<circle cx="${x}" cy="${y}" r="15" fill="#1c241d" stroke="#fff" stroke-width="${i===f.cur&&!f.path?3:0}"/>`}
+  if(f.path&&f.cur!==GOAL){const[x,y]=at(f.cur);s+=`<circle cx="${x}" cy="${y}" r="17" fill="${BLUE}" stroke="#fff" stroke-width="5"/>`}
+  s+=nums;const lab='font-size="31" font-weight="600" fill="#1c241d" stroke="#fff" stroke-width="6" stroke-linejoin="round" paint-order="stroke"';
+  s+=txt(8,3*S+83,'Start',lab)+txt(9*S+7,4*S+66,'Goal',lab);
+  $('map').innerHTML=s}
+let k=0,timer=0;
+function show(m){k=Math.max(0,Math.min(F.length-1,m));const f=F[k],end=k===F.length-1;if(end)stop();map(f);
+  [...$('stages').children].forEach((l,i)=>{l.className=i===f.stage?'on':'';if(i===f.stage)l.setAttribute('aria-current','step');else l.removeAttribute('aria-current')});
+  const[a,b]=$('now').children;a.innerHTML=(f.path?'Robot at ':f.stage===3?'Accepted ':'Current ')+(f.cur<N?'cell ':'corner ')+`<b>${xy(f.cur)}</b>`;b.textContent=(f.path?'Cost to go ':'T = ')+f1(f.T[f.cur]);
+  let h='';for(let i=0;i<8;i++){const o=f.rows[i];if(!o){h+='<tr>'+'<td></td>'.repeat(7)+'</tr>';continue}const c=kind(o.p,o.q);
+    h+=`<tr class="${o.main?'cur':i===f.hot?'hot':''}"><td>${xy(o.q)}</td><td>${xy(o.p)}</td><td>${o.lv>1?dz(Z[o.q]-Z[o.p]):''}</td><td>${o.lv>1?ARROW[c]+' '+NAME[c]:''}</td><td>${o.lv>2?f1(move(o.p,o.q)):''}</td><td>${o.lv>2?(o.t===undefined?'–':f1(o.t)):''}</td><td>${o.s}</td></tr>`}
+  $('tb').innerHTML=h;$('eq').innerHTML=f.eq;
+  $('seek').value=k+1;$('seekn').textContent=`Step ${k+1} of ${F.length}`;$('play').disabled=!!timer||end;$('pause').disabled=!timer;$('step').disabled=end;$('back').disabled=k===0}
+function stop(){clearTimeout(timer);timer=0}
+function tick(){const f=F[k];timer=setTimeout(()=>{tick();show(k+1)},f.path?450:f.stage===4?(f.cur===START?2200:170):f.stage<0?1500:2000)}
+$('play').onclick=()=>{if(!timer){tick();show(k+1)}};$('pause').onclick=()=>{stop();show(k)};
+$('back').onclick=()=>{stop();show(k-1)};$('step').onclick=()=>{stop();show(k+1)};$('reset').onclick=()=>{stop();show(0)};
+$('ref').onchange=()=>map(F[k]);
+$('seek').max=F.length;$('seek').oninput=e=>{stop();show(e.target.value-1)};
+show(0);
+window.__sim={F,T,st,path,show,START,GOAL,FMM,fmmCost,xy,Z,N,world:Array.from({length:N},(_,i)=>depth(X(i),Y(i)))};
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Extended search on a Mars crater</title>
+<meta name="claude:search" content="Simple step-by-step animation of the Ordered Upwind Method (OUM) with an extended search reach on a flat 13 by 9 crater grid. A transparent circle around each candidate cell shows which accepted cells can update it, including cells that do not touch it. Ends by comparing the FMM, neighbor-only OUM and extended OUM routes, with a synchronized table.">
+<style>
+:root{--a:#2b56cf;--n:#12246b;--ink:#1c241d;--mute:#5b6159;--line:#e3e6e0}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:#fff;color:var(--ink);color-scheme:light;font:17px/1.4 -apple-system,"Segoe UI",Helvetica,Arial,sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:1400px;margin:auto;padding:20px;display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:8px 36px;align-items:start}
+h1{grid-column:1/-1;font-size:26px;line-height:1.15;margin:0 0 6px;font-weight:600}
+svg{display:block;width:100%;height:auto}
+.key{display:flex;flex-wrap:wrap;gap:4px 18px;font-size:15px;color:var(--mute);margin:4px 0 12px 3%}
+.key span{display:inline-flex;align-items:center;gap:7px}.key i{width:18px;height:18px;flex:none}
+.seek{display:flex;align-items:center;gap:14px;margin:0 0 10px 3%;font-size:15px;color:var(--mute)}
+.seek input{flex:1;height:32px;margin:0;accent-color:var(--a);cursor:pointer}.seek output{min-width:7.5em;text-align:right;white-space:nowrap}
+.btn{display:flex;flex-wrap:wrap;gap:8px;margin-left:3%}
+button{font:inherit;min-height:44px;padding:0 16px;border:1px solid #b5bab3;border-radius:6px;background:#fff;color:inherit;cursor:pointer}
+button:disabled{color:#73796f;border-color:var(--line);cursor:default}
+#play:not(:disabled){background:var(--ink);border-color:var(--ink);color:#fff}
+:focus-visible{outline:3px solid #8fb0f0;outline-offset:2px}
+ol{list-style:none;margin:0;padding:0}
+ol li{padding:3px 0 3px 12px;border-left:3px solid var(--line);color:var(--mute)}
+ol li.on{border-color:var(--a);color:var(--ink);font-weight:600}
+#now{display:flex;justify-content:space-between;gap:12px;margin:10px 0 4px;font-size:20px;font-weight:600}
+#now b{color:var(--a)}
+table{border-collapse:collapse;width:100%;table-layout:fixed;font-size:16px}
+th,td{padding:0 4px;height:30px;text-align:right;font-weight:400;border-bottom:1px solid var(--line);white-space:nowrap}
+thead th{color:var(--mute);font-size:14px;line-height:1.2;height:44px;vertical-align:bottom;padding-bottom:5px;white-space:normal}
+tr>:first-child{text-align:left;padding-left:8px}tr>:last-child{width:18%}tr>:nth-child(5){width:19%}
+tr.cur td{background:var(--a);color:#fff}tr.adj td{background:#dfe8fd}tr.far td{background:var(--n);color:#fff}tr.no td{color:#73796f}
+  .scroll{overflow-x:auto}
+#eq{min-height:4.2em;margin:10px 0 0}
+.rate{margin:12px 0 0;font-size:16px}.rate b{white-space:nowrap}
+label{display:inline-flex;align-items:center;gap:8px;min-height:44px;margin-left:8px;cursor:pointer}label input{width:20px;height:20px;accent-color:#bb4a22;margin:0}#nbp{accent-color:var(--a)}
+@media(max-width:900px){main{grid-template-columns:minmax(0,1fr);padding:14px}h1{font-size:22px}}
+@media(max-width:600px){table{font-size:15px;min-width:500px}tr>:first-child{padding-left:4px}button{padding:0 11px}}
+</style>
+</head>
+<body>
+<main>
+<h1>Extended search: accepted cells need not touch the candidate</h1>
+<section aria-label="Map">
+  <svg id="map" viewBox="-40 0 1290 902" role="img" aria-label="Crater grid showing the accumulated cost of each cell"></svg>
+  <div class="key" id="key"></div>
+  <div class="seek"><input type="range" id="seek" min="1" value="1" step="1" aria-label="Step"><output id="seekn" for="seek"></output></div>
+  <div class="btn"><button id="play">Play</button><button id="pause">Pause</button><button id="back">Back</button><button id="step">Step</button><button id="reset">Reset</button><label><input type="checkbox" id="ref" checked>FMM path</label><label><input type="checkbox" id="nbp" checked>OUM path</label></div>
+</section>
+<section aria-label="Calculation">
+  <ol id="stages"></ol>
+  <p class="rate">Rates as before: <b>↑ Ascending 3</b> &nbsp; <b>↓ Descending 1</b> &nbsp; <b>→ Flat 1 per cell</b><br>Search reach = 1 cell × (highest 3 ÷ lowest 1) = <b>3 cells</b></p>
+  <div id="now"><span></span><span></span></div>
+  <div class="scroll"><table>
+    <thead><tr><th>Candidate</th><th>Accepted cell</th><th>Distance</th><th>Search reach</th><th>Eligible</th><th>Local cost</th><th>Contri&shy;bution</th></tr></thead>
+    <tbody id="tb"></tbody>
+  </table></div>
+  <p id="eq"></p>
+</section>
+</main>
+<script>
+{
+/* World: identical to simulations 1 and 2 */
+const NX=13,NY=9,N=NX*NY,S=96,START=4*NX+0,GOAL=4*NX+8;
+const X=i=>i%NX,Y=i=>i/NX|0,id=(x,y)=>x<0||y<0||x>=NX||y>=NY?-1:y*NX+x;
+// Uneven depth levels, from the center outward. The crater is wider than it is tall, so rows cross levels faster than columns.
+const LEVELS=[16,11,10,9,5,3,0],ROWLEVEL=[0,1,3,5,6];
+const depth=(x,y)=>LEVELS[Math.min(6,Math.max(Math.abs(x-6),ROWLEVEL[Math.abs(y-4)]??6))];
+const FILL={0:'#ebf1e1',3:'#eee0c6',5:'#e0cb9f',9:'#cdb27f',10:'#b79867',11:'#a08256',16:'#6b5133'};
+const f1=v=>isFinite(v)?v.toFixed(1):'∞',f2=v=>v.toFixed(2),xy=i=>`(${X(i)+1}, ${Y(i)+1})`;
+const Z=Array.from({length:N},(_,i)=>-depth(X(i),Y(i)));
+
+/* Directional rates from simulation 2, and the search reach they give */
+const RATE={up:3,down:1,flat:1},REACH=1*Math.max(...Object.values(RATE))/Math.min(...Object.values(RATE));
+const dist=(p,q)=>Math.hypot(X(p)-X(q),Y(p)-Y(q)),touch=(p,q)=>Math.max(Math.abs(X(p)-X(q)),Math.abs(Y(p)-Y(q)))===1;
+// Cells crossed by the straight line from p to q, in order
+function crossed(p,q){const dx=X(q)-X(p),dy=Y(q)-Y(p),t=[0,1];
+  for(const d of[dx,dy])for(let k=0;k<Math.abs(d);k++)t.push((2*k+1)/2/Math.abs(d));
+  t.sort((a,b)=>a-b);const o=[];
+  for(let i=1;i<t.length;i++){if(t[i]-t[i-1]<1e-9)continue;const m=(t[i]+t[i-1])/2,c=id(Math.floor(X(p)+dx*m+.5),Math.floor(Y(p)+dy*m+.5));if(o[o.length-1]!==c)o.push(c)}
+  return o}
+// Cost of the robot driving straight from p to q: distance, plus every climb and drop on the way
+const move=(p,q)=>{const c=crossed(p,q);let s=dist(p,q);for(let i=1;i<c.length;i++){const h=Z[c[i]]-Z[c[i-1]];s+=h>0?RATE.up*h:-RATE.down*h}return s};
+
+/* States: 0 FAR, 1 TRIAL (touches an accepted cell), 2 ACCEPTED */
+const T=Array(N).fill(Infinity),st=Array(N).fill(0),from=Array(N).fill(-1),F=[];
+const all=[...T.keys()],around=i=>all.filter(j=>touch(i,j)),accepted=()=>all.filter(i=>st[i]===2);
+const inside=(p,q)=>dist(p,q)<=REACH+1e-9;
+const STAGES=['Pick the TRIAL cell with the lowest cost','Draw its search reach','Find the ACCEPTED cells inside the reach','Calculate what each one would contribute','Keep the best, accept the cell, and repeat'];
+const push=o=>F.push({T:[...T],st:[...st],rows:[],eq:'',path:0,...o});
+const relax=(p,q)=>{const t=T[q]+move(p,q);if(t<T[p]-1e-9){T[p]=t;from[p]=q}};
+T[GOAL]=0;st[GOAL]=1;
+let shown=false,demo=-1;
+for(;;){
+  let c=-1;for(const i of all)if(st[i]===1&&(c<0||T[i]<T[c]-1e-9))c=i;
+  const A=accepted();
+  if(!A.length)push({stage:-1,cur:c,eq:'Goal starts at cost 0. Cells with no number are FAR: the search has not touched them yet.'});
+  else{
+    const E=A.map(q=>({p:c,q,d:dist(c,q),ok:inside(c,q),t:T[q]+move(c,q),m:move(c,q),near:touch(c,q)})),ok=E.filter(e=>e.ok).sort((a,b)=>a.t-b.t);
+    const near=ok.filter(e=>e.near)[0],far=ok.filter(e=>!e.near)[0],win=far&&far.t<near.t-1e-9?far:near;
+    // rows: the best contributions, always including the best touching cell, then accepted cells out of reach
+    const out=E.filter(e=>!e.ok).sort((a,b)=>a.d-b.d),keep=ok.slice(0,Math.max(6,8-out.length));if(!keep.includes(near))keep[keep.length-1]=near;
+    const rows=[...keep,...out].slice(0,8),o={cur:c,rows,near:near.q,far:far?far.q:-1,win:win.q,ok:ok.map(e=>e.q)};
+    const both=far?`Touching cells only: <b>${f2(near.t)}</b> from ${xy(near.q)}. With extended reach: <b>${f2(Math.min(near.t,far.t))}</b> from ${xy(win.q)}`:`Only touching cells are in reach: <b>${f2(near.t)}</b> from ${xy(near.q)}`;
+    if(!shown&&win===far){shown=true;demo=F.length;
+      push({...o,stage:0,lv:0,eq:`${xy(c)} has the lowest cost of all TRIAL cells. How did it get that cost?`});
+      push({...o,stage:1,lv:1,eq:`Any accepted cell within ${REACH} cells of ${xy(c)} may update it, even one that does not touch it.`});
+      push({...o,stage:2,lv:2,eq:`${ok.length} accepted cells are in reach and ${out.length} are not. ${xy(near.q)} touches the candidate. ${xy(far.q)} does not.`});
+      push({...o,stage:3,lv:3,eq:`From ${xy(near.q)}: ${f2(T[near.q])} + ${f2(near.m)} = <b>${f2(near.t)}</b><br>From ${xy(far.q)}: ${f2(T[far.q])} + ${f2(far.m)} = <b>${f2(far.t)}</b>`});
+      push({...o,stage:4,lv:3,hold:1,eq:both+', which does not touch the candidate. The straight line is shorter than going through a neighbor.'})}
+    else push({...o,stage:4,lv:3,hold:c===START?1:0,eq:both+(win===far?', which does not touch it.':'.')+(ok.length>keep.length?` Showing the best ${keep.length} of ${ok.length} in reach.`:'')});
+  }
+  st[c]=2;if(c===START)break;
+  // new TRIAL cells look at every accepted cell in reach; existing ones only need the newly accepted cell
+  const fresh=around(c).filter(p=>st[p]===0);fresh.forEach(p=>st[p]=1);
+  for(const p of all)if(st[p]===1&&!fresh.includes(p)&&inside(p,c))relax(p,c);
+  for(const p of fresh)for(const q of accepted())if(inside(p,q))relax(p,q);
+}
+
+/* Routes. FMM comes from simulation 1 and neighbor-only OUM from simulation 2; all three are priced with the same directional costs. */
+const cells=a=>a.map(([x,y])=>id(x-1,y-1)),total=r=>r.slice(1).reduce((s,q,i)=>s+move(r[i],q),0);
+const FMM=cells([[1,5],[2,5],[3,5],[4,5],[5,5],[6,4],[7,4],[8,4],[9,5]]);
+const OUM=cells([[1,5],[2,5],[3,4],[4,3],[5,3],[6,3],[7,3],[8,3],[9,4],[9,5]]);
+const EXT=[START];while(EXT[EXT.length-1]!==GOAL)EXT.push(from[EXT[EXT.length-1]]);
+const cost={f:total(FMM),o:total(OUM),e:total(EXT)};
+push({stage:5,cur:START,path:1,show:'f',eq:`FMM path, priced with directional costs: <b>${f2(cost.f)}</b>. It climbs out of the level at altitude −11.`});
+push({stage:5,cur:START,path:1,show:'fo',eq:`OUM path using touching cells only: <b>${f2(cost.o)}</b>. It stays level at altitude −9.`});
+for(let i=1;i<EXT.length;i++){const end=i===EXT.length-1,rows=[];
+  for(let j=1;j<=i;j++){const p=EXT[j-1],q=EXT[j];rows.push({p,q,d:dist(p,q),ok:true,near:touch(p,q),m:move(p,q),t:T[p]})}
+  push({stage:5,cur:EXT[i],path:i+1,show:'fo',rows,lv:3,eq:end?`FMM <b>${f2(cost.f)}</b>, OUM with touching cells only <b>${f2(cost.o)}</b>, OUM with extended search <b>${f2(cost.e)}</b>. Longer straight moves cut the corners.`:'The robot follows the extended-search route. Some moves now skip over cells.'})}
+
+/* Renderer: same map as simulations 1 and 2 */
+const $=i=>document.getElementById(i),BLUE='#2b56cf',NAVY='#12246b',ORANGE='#bb4a22';
+const at=i=>[X(i)*S+48,Y(i)*S+48];
+$('stages').innerHTML=STAGES.map((s,i)=>`<li>${i+1}. ${s}</li>`).join('');
+const line=(c,w,d)=>`<svg width="30" height="14" style="width:30px" aria-hidden="true"><path d="M1 7h28" stroke="${c}" stroke-width="${w}" ${d?`stroke-dasharray="${d}"`:''}/></svg>`;
+$('key').innerHTML='<span>Altitude:</span>'+[['0 (flat)',FILL[0],'#8b9088'],...[3,5,9,10,11,16].map(d=>['−'+d,FILL[d]])].map(([t,c,b])=>`<span><i style="background:${c};${b?`border:1px solid ${b}`:''}"></i>${t}</span>`).join('')+
+ '<span id="k2" style="display:contents"></span>';
+const KEYS=[`<span><i style="border:4px solid ${BLUE}"></i>ACCEPTED front</span><span><i style="border:2.5px dashed ${BLUE}"></i>TRIAL</span><span><i style="border:1px solid #8b9088"></i>FAR (no number)</span><span><i style="border-radius:50%;background:#2b56cf33;border:2px solid ${BLUE}"></i>Search reach</span>`,
+ `<span>${line(ORANGE,4,'7 4')}FMM ${f1(cost.f)}</span><span>${line(BLUE,8)}OUM ${f1(cost.o)}</span><span>${line(NAVY,4)}OUM, extended search ${f1(cost.e)}</span>`];
+const txt=(x,y,t,o='')=>`<text x="${x}" y="${y}" ${o}>${t}</text>`;
+const poly=(r,c,w,o='')=>`<polyline points="${r.map(at).join(' ')}" fill="none" stroke="${c}" stroke-width="${w}" stroke-linejoin="round" stroke-linecap="round" ${o}/>`;
+function map(f){let s='<defs><clipPath id="g"><rect width="1248" height="864"/></clipPath></defs>',nums='';const lv=f.lv??-1,is=i=>i>=0&&f.st[i]===2;
+  for(let i=0;i<N;i++){const x=X(i)*S,y=Y(i)*S,d=depth(X(i),Y(i)),on=i===f.cur&&!f.path,tr=f.st[i]===1&&!f.path;
+    s+=`<rect x="${x+2}" y="${y+2}" width="92" height="92" fill="${on?BLUE:FILL[d]}"/>`;
+    if(tr&&!on)s+=`<rect x="${x+6}" y="${y+6}" width="84" height="84" fill="#fff" fill-opacity=".45" stroke="${BLUE}" stroke-width="3" stroke-dasharray="12 8"/>`;
+    if(isFinite(f.T[i]))nums+=txt(x+11,y+30,f1(f.T[i]),`font-size="27" font-weight="${on||tr?600:500}" fill="${on||(d===16&&!tr)?'#fff':tr?'#17338c':'#1c241d'}" ${f.path||lv>0&&!on?`stroke="${FILL[d]}" stroke-width="${f.path?8:0}" stroke-linejoin="round" paint-order="stroke"`:''}`)}
+  if(!f.path){ // accepted front: boundary between ACCEPTED and everything else
+    let p='';for(let i=0;i<N;i++)if(is(i)){const x=X(i),y=Y(i),a=x*S,b=y*S;if(x>0&&!is(i-1))p+=`M${a} ${b}v96`;if(x<NX-1&&!is(i+1))p+=`M${a+96} ${b}v96`;if(y>0&&!is(i-NX))p+=`M${a} ${b}h96`;if(y<NY-1&&!is(i+NX))p+=`M${a} ${b+96}h96`}
+    s+=`<path d="${p}" stroke="#fff" stroke-width="11" stroke-linecap="round"/><path d="${p}" stroke="${BLUE}" stroke-width="6" stroke-linecap="round"/>`}
+  if(lv>0&&!f.path){const[x,y]=at(f.cur);s+=`<circle cx="${x}" cy="${y}" r="${REACH*S}" fill="${BLUE}" fill-opacity=".16" stroke="${BLUE}" stroke-width="4" clip-path="url(#g)"/>`;
+    if(lv>1){for(const q of f.ok){const[a,b]=at(q);s+=`<circle cx="${a}" cy="${b}" r="9" fill="#fff" stroke="${BLUE}" stroke-width="4"/>`}
+      const seg=(q,c)=>{const[a,b]=at(q);return`<path d="M${x} ${y}L${a} ${b}" stroke="#fff" stroke-width="15"/><path d="M${x} ${y}L${a} ${b}" stroke="${c}" stroke-width="8"/><circle cx="${a}" cy="${b}" r="17" fill="${c}" stroke="#fff" stroke-width="5"/>`};
+      s+=seg(f.near,BLUE);if(f.far>=0&&(f.stage<4||f.hold||f.win===f.far))s+=seg(f.far,NAVY)}
+    s+=`<circle cx="${x}" cy="${y}" r="11" fill="#fff"/>`}
+  for(let i=0;i<NX;i++)s+=txt(i*S+48,892,i+1,'font-size="23" fill="#5b6159" text-anchor="middle"');
+  for(let i=0;i<NY;i++)s+=txt(-18,i*S+56,i+1,'font-size="23" fill="#5b6159" text-anchor="middle"');
+  if(f.path){
+    if($('ref').checked)s+=poly(FMM,'#fff',14)+poly(FMM,ORANGE,9,'stroke-dasharray="22 13" style="stroke-linecap:butt"');
+    if($('nbp').checked&&f.show==='fo')s+=poly(OUM,'#fff',23)+poly(OUM,BLUE,17);
+    if(f.path>1){const P=EXT.slice(0,f.path);s+=poly(P,'#fff',11)+poly(P,NAVY,7);for(const i of P){const[x,y]=at(i);s+=`<circle cx="${x}" cy="${y}" r="10" fill="#fff" stroke="${NAVY}" stroke-width="5"/>`}}}
+  for(const i of[START,GOAL]){if(!f.path&&lv>1&&(i===f.near||i===f.far&&f.win===f.far))continue;const[x,y]=at(i);s+=`<circle cx="${x}" cy="${y}" r="15" fill="#1c241d" stroke="#fff" stroke-width="${i===f.cur&&!f.path?3:0}"/>`}
+  s+=nums;const lab='font-size="31" font-weight="600" fill="#1c241d" stroke="#fff" stroke-width="6" stroke-linejoin="round" paint-order="stroke"';
+  s+=txt(8,3*S+83,'Start',lab)+txt(9*S+7,4*S+66,'Goal',lab);
+  $('map').innerHTML=s}
+let k=0,timer=0;
+function show(m){k=Math.max(0,Math.min(F.length-1,m));const f=F[k],end=k===F.length-1,lv=f.lv??-1;if(end)stop();map(f);
+  $('k2').innerHTML=KEYS[f.path?1:0];
+  [...$('stages').children].forEach((l,i)=>{l.className=i===f.stage?'on':'';if(i===f.stage)l.setAttribute('aria-current','step');else l.removeAttribute('aria-current')});
+  const n=[0,0,0];f.st.forEach(v=>n[v]++);
+  const[a,b]=$('now').children;a.innerHTML=(f.path?'Robot at ':'Candidate ')+`<b>${xy(f.cur)}</b>`;b.style.cssText='font-size:16px;font-weight:400;align-self:center';b.textContent=f.path?'Cost to go '+f1(f.T[f.cur]):`${n[2]} accepted, ${n[1]} trial, ${n[0]} far`;
+  let h='';for(let i=0;i<8;i++){const o=f.rows[i];if(!o||lv<0||lv===0&&i>0){h+='<tr>'+'<td></td>'.repeat(7)+'</tr>';continue}
+    const c=lv<2||f.path?'':o.q===f.near?'adj':o.q===f.far&&f.win===f.far?'far':o.ok?'':'no';
+    h+=`<tr class="${c}"><td>${xy(o.p)}</td><td>${lv>0?xy(o.q):''}</td><td>${lv>0?f2(o.d):''}</td><td>${lv>0?REACH.toFixed(2):''}</td><td>${lv>1?(o.ok?(o.near?'Yes, touches':'Yes, in reach'):'No, too far'):''}</td><td>${lv>2?(o.ok?f2(o.m):'–'):''}</td><td>${lv>2?(o.ok?f2(o.t):'–'):''}</td></tr>`}
+  $('tb').innerHTML=h;$('eq').innerHTML=f.eq;
+  $('seek').value=k+1;$('seekn').textContent=`Step ${k+1} of ${F.length}`;$('play').disabled=!!timer||end;$('pause').disabled=!timer;$('step').disabled=end;$('back').disabled=k===0}
+function stop(){clearTimeout(timer);timer=0}
+function tick(){const f=F[k];timer=setTimeout(()=>{tick();show(k+1)},f.path?(f.path===1?2200:900):f.stage<0?1500:f.stage<4||f.hold?3000:k<demo?700:260)}
+$('play').onclick=()=>{if(!timer){tick();show(k+1)}};$('pause').onclick=()=>{stop();show(k)};
+$('back').onclick=()=>{stop();show(k-1)};$('step').onclick=()=>{stop();show(k+1)};$('reset').onclick=()=>{stop();show(0)};
+$('ref').onchange=$('nbp').onchange=()=>map(F[k]);
+$('seek').max=F.length;$('seek').oninput=e=>{stop();show(e.target.value-1)};
+show(0);
+window.__sim={F,T,st,EXT,cost,demo,show,xy,START,world:all.map(i=>depth(X(i),Y(i)))};
+}
+</script>
+</body>
+</html>

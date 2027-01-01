@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Edge interpolation, step by step</title>
+<style>
+:root{--n:#12246b;--e:#087f97;--ink:#1c241d;--mute:#5b6159;--line:#e3e6e0}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:#fff;color:var(--ink);color-scheme:light;font:19px/1.45 -apple-system,"Segoe UI",Helvetica,Arial,sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:1400px;margin:auto;padding:28px 24px;display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:20px 44px;align-items:start}
+svg{display:block;width:100%;height:auto}
+#map{border-radius:6px}
+h1{font-size:32px;line-height:1.15;margin:0 0 12px;font-weight:600;text-wrap:balance;min-height:2.3em}
+#say{margin:0;min-height:4.4em;max-width:34em}
+#panel{min-height:432px;margin-top:8px}
+table{border-collapse:collapse;width:100%}
+th,td{padding:9px 6px;text-align:right;font-weight:400;border-bottom:1px solid var(--line)}
+thead th{font-size:15px;line-height:1.25;color:var(--mute);vertical-align:bottom}
+tr>:first-child{text-align:left}
+td:last-child{font-weight:600}
+tr.hot>*{background:var(--e);color:#fff;font-weight:600}
+i.ln{display:inline-block;width:30px;height:0;border-top:7px solid;vertical-align:middle;margin-right:10px}
+input[type=range]{display:block;width:calc(100% - 82px);height:44px;margin:10px 41px 0;accent-color:var(--e);cursor:pointer}
+#formula{margin-top:16px}
+#formula p{margin:0}
+#formula .f{display:flex;flex-wrap:wrap;gap:4px 14px;margin:6px 0 12px;font-size:26px}
+#formula .f span{display:flex;flex-direction:column;align-items:center;min-width:5.4em}
+#formula .f b{min-width:2.2em}
+#formula small{font-size:15px;color:var(--mute)}
+nav{display:flex;align-items:center;gap:10px;margin-top:14px}
+nav span{margin-left:auto;color:var(--mute);font-size:16px}
+button{font:inherit;min-height:46px;padding:0 20px;border:1px solid #b5bab3;border-radius:6px;background:#fff;color:inherit;cursor:pointer}
+button:disabled{color:#73796f;border-color:var(--line);cursor:default}
+#next:not(:disabled){background:var(--ink);border-color:var(--ink);color:#fff}
+:focus-visible{outline:3px solid #8fb0f0;outline-offset:2px}
+@media(max-width:900px){main{grid-template-columns:minmax(0,1fr);padding:16px}h1{font-size:25px}h1,#say,#panel{min-height:0}body{font-size:17px}}
+</style>
+</head>
+<body>
+<main>
+<section aria-label="Map">
+  <svg id="map" viewBox="0 0 1248 864" role="img" aria-label="Crater map"></svg>
+  <div id="formula" hidden></div>
+</section>
+<section aria-label="Explanation">
+  <h1 id="title"></h1>
+  <p id="say" aria-live="polite"></p>
+  <div id="panel"></div>
+  <nav><button id="back">Back</button><button id="next">Next</button><span id="count"></span></nav>
+</section>
+</main>
+<script>
+{
+/* World, costs and solver: copied unchanged from "Edge interpolation on a Mars crater" */
+const NX=13,NY=9,N=NX*NY,S=96,START=0,GOAL=4*NX+8;
+const X=i=>i%NX,Y=i=>i/NX|0,id=(x,y)=>x<0||y<0||x>=NX||y>=NY?-1:y*NX+x;
+// Uneven depth levels, from the center outward. The crater is wider than it is tall, so rows cross levels faster than columns.
+const LEVELS=[16,11,10,9,5,3,0],ROWLEVEL=[0,1,3,5,6];
+const depth=(x,y)=>LEVELS[Math.min(6,Math.max(Math.abs(x-6),ROWLEVEL[Math.abs(y-4)]??6))];
+const FILL={0:'#ebf1e1',3:'#eee0c6',5:'#e0cb9f',9:'#cdb27f',10:'#b79867',11:'#a08256',16:'#6b5133'};
+const f1=v=>isFinite(v)?v.toFixed(1):'∞',f2=v=>v.toFixed(2),xy=i=>`(${X(i)+1}, ${Y(i)+1})`;
+const Z=Array.from({length:N},(_,i)=>-depth(X(i),Y(i)));
+
+/* Directional rates from simulation 2, and the search reach they give */
+const RATE={up:3,down:1,flat:1},REACH=1*Math.max(...Object.values(RATE))/Math.min(...Object.values(RATE));
+const dist=(p,q)=>Math.hypot(X(p)-X(q),Y(p)-Y(q)),touch=(p,q)=>Math.max(Math.abs(X(p)-X(q)),Math.abs(Y(p)-Y(q)))===1;
+// Cells crossed by the straight line from p to q, in order
+function crossed(p,q){const dx=X(q)-X(p),dy=Y(q)-Y(p),t=[0,1];
+  for(const d of[dx,dy])for(let k=0;k<Math.abs(d);k++)t.push((2*k+1)/2/Math.abs(d));
+  t.sort((a,b)=>a-b);const o=[];
+  for(let i=1;i<t.length;i++){if(t[i]-t[i-1]<1e-9)continue;const m=(t[i]+t[i-1])/2,c=id(Math.floor(X(p)+dx*m+.5),Math.floor(Y(p)+dy*m+.5));if(o[o.length-1]!==c)o.push(c)}
+  return o}
+// Cost of the robot driving straight from p to q: distance, plus every climb and drop on the way
+const move=(p,q)=>{const c=crossed(p,q);let s=dist(p,q);for(let i=1;i<c.length;i++){const h=Z[c[i]]-Z[c[i-1]];s+=h>0?RATE.up*h:-RATE.down*h}return s};
+const all=[...Array(N).keys()],inside=(p,q)=>dist(p,q)<=REACH+1e-9,alt=(p,q)=>p===q?0:move(p,q)-dist(p,q);
+
+/* A point at position s (0 to 1) on the edge between accepted cells a and b.
+   Accumulated cost and altitude cost are interpolated between the endpoints; the distance is exact. */
+const spot=(a,b,s)=>[X(a)+s*(X(b)-X(a)),Y(a)+s*(Y(b)-Y(a))];
+const row=(T,p,a,b,s)=>{const[x,y]=spot(a,b,s),d=Math.hypot(X(p)-x,Y(p)-y),ti=(1-s)*T[a]+s*T[b],dc=d+(1-s)*alt(p,a)+s*alt(p,b);return{s,x,y,ti,d,dc,t:ti+dc}};
+// Exact minimum: the total is a straight line plus a distance, so it has a single lowest point
+function best(T,p,a,b){const L=dist(a,b),g=(T[b]+alt(p,b)-T[a]-alt(p,a))/L,ux=(X(b)-X(a))/L,uy=(Y(b)-Y(a))/L,wx=X(p)-X(a),wy=Y(p)-Y(a),h=Math.abs(wx*uy-wy*ux);
+  const s=Math.abs(g)>=1?(g>0?0:1):Math.min(1,Math.max(0,(wx*ux+wy*uy-g*h/Math.sqrt(1-g*g))/L));
+  return[0,s,1].map(v=>row(T,p,a,b,v)).reduce((m,o)=>o.t<m.t-1e-9?o:m)}
+
+/* One solver, three settings: touching cells only, extended reach, extended reach with edge points */
+function solve({touchOnly=false,edges=false,each=()=>{}}){
+  const T=Array(N).fill(Infinity),st=Array(N).fill(0),from=Array(N),ok=(p,q)=>touchOnly?touch(p,q):inside(p,q);T[GOAL]=0;st[GOAL]=1;
+  const S1={T,st,from};let stop=false;
+  while(!stop){let c=-1;for(const i of all)if(st[i]===1&&(c<0||T[i]<T[c]-1e-9))c=i;
+    each(c,S1);st[c]=2;stop=c===START;if(stop)break;
+    const A=all.filter(i=>st[i]===2),set=(p,t,a,b,s)=>{if(t<T[p]-1e-9){T[p]=t;from[p]={a,b,s}}};
+    for(const p of all){if(st[p]===2)continue;const fresh=st[p]===0;if(fresh?!touch(p,c):!ok(p,c))continue;st[p]=1;
+      for(const a of fresh?A:[c]){if(!ok(p,a))continue;set(p,T[a]+move(p,a),a,a,0);
+        if(edges)for(const b of A)if(touch(a,b)&&ok(p,b)){const m=best(T,p,a,b);set(p,m.t,a,b,m.s)}}}}
+  return S1}
+
+/* Routes */
+const cells=a=>a.map(([x,y])=>id(x-1,y-1)),pts=r=>r.map(i=>[X(i),Y(i)]);
+const chain=(S1,p)=>{const r=[p];while(p!==GOAL)r.push(p=S1.from[p].a);return r};
+// Route through edge points: at each point, pick the best next source with the same edge update
+function smooth(p){const{T,st,from}=EDGE,A=all.filter(i=>st[i]===2),r=[[X(p),Y(p)]];let e=from[p];
+  for(let n=0;n<40;n++){const{a,b,s}=e,z=spot(a,b,s);r.push(z);
+    if(a===b||s<1e-6||s>1-1e-6){const q=a===b||s<.5?a:b;if(q===GOAL)break;e=from[q];continue}
+    const al=q=>(1-s)*alt(a,q)+s*alt(b,q),lim=Math.min(T[a],T[b]),C1=A.filter(q=>(T[q]<lim+1e-9||q===a||q===b)&&Math.hypot(X(q)-z[0],Y(q)-z[1])<=REACH);let w=Infinity;
+    for(const q of C1)for(const v of C1){if(q!==v&&(!touch(q,v)||q===a&&v===b||q===b&&v===a))continue;
+      for(let k=0;k<=(q===v?0:200);k++){const u=k/200,y=spot(q,v,u),d=Math.hypot(y[0]-z[0],y[1]-z[1]),t=(1-u)*(T[q]+al(q))+u*(T[v]+al(v))+d;if(d>1e-6&&t<w-1e-9){w=t;e={a:q,b:v,s:u}}}}}
+  return r}
+// Price of any drawn route on the real crater: its length, plus every climb and drop it crosses
+function price(r){let s=0,c=-1;for(let i=1;i<r.length;i++){const[p,q]=[r[i-1],r[i]],t=[0,1];s+=Math.hypot(q[0]-p[0],q[1]-p[1]);
+    for(const k of[0,1])if(p[k]!==q[k])for(let v=-.5;v<NX;v++){const u=(v-p[k])/(q[k]-p[k]);if(u>0&&u<1)t.push(u)}t.sort((x,y)=>x-y);
+    for(let j=1;j<t.length;j++){if(t[j]-t[j-1]<1e-7)continue;const m=(t[j]+t[j-1])/2,n=id(Math.round(p[0]+(q[0]-p[0])*m),Math.round(p[1]+(q[1]-p[1])*m));if(c>=0&&n!==c){const h=Z[n]-Z[c];s+=h>0?RATE.up*h:-RATE.down*h}c=n}}
+  return s}
+
+/* The one example: cell (10, 2), at the moment the search settles it */
+const CUR=id(9,1);let snap;
+const EDGE=solve({edges:true,each(c,S1){if(c===CUR)snap={T:[...S1.T],st:[...S1.st],e:S1.from[c]}}}),EXTD=solve({});
+let{a:A,b:B}=snap.e;if(dist(CUR,B)<dist(CUR,A))[A,B]=[B,A];
+const on=s=>row(snap.T,CUR,A,B,s),LOW=Math.round(best(snap.T,CUR,A,B).s*100)/100;
+const R={x:pts(chain(EXTD,START)),e:smooth(START)},COST={x:price(R.x),e:price(R.e)};
+
+const STEPS=[
+ {title:'',say:''},
+ {zoom:1,title:'Before: aim at the center of a cell',
+  say:`The robot can head for A or for B. A is closer, but B is nearer the goal. Both come out at <b>${f2(on(0).t)}</b>.`},
+ {zoom:1,title:'Now: aim at any point between them',
+  say:'Drag the slider to move the yellow point from A to B. Somewhere in between, the total drops below both ends.'},
+ {title:'Across the whole map, the route gets straighter',
+  say:'Each saving is small, but it happens at many cells. The route no longer has to bend through cell centers, so it costs less overall.'}];
+
+const $=i=>document.getElementById(i),BLUE='#2b56cf',NAVY='#12246b',TEAL='#087f97',YEL='#ffd54a',INK='#1c241d';
+const px=([x,y])=>[x*S+48,y*S+48],at=i=>px([X(i),Y(i)]);
+let k=0,s=0,seen=0;
+
+function map(){const z=STEPS[k].zoom,u=z?.5:1,last=k===3;let h='';
+  const dot=([x,y],r,f,st='#fff')=>`<circle cx="${x}" cy="${y}" r="${r*u}" fill="${f}" stroke="${st}" stroke-width="${4*u}"/>`;
+  const line=(r,c,w,o='')=>{const p=`<polyline points="${r.join(' ')}" fill="none" stroke-linejoin="round"`;return`${p} stroke="#fff" stroke-width="${(w+7)*u}"/>${p} stroke="${c}" stroke-width="${w*u}" ${o}/>`};
+  const word=([x,y],t,dx,dy,an='middle')=>`<text x="${x+dx*u}" y="${y+dy*u}" text-anchor="${an}" font-size="${34*u}" font-weight="600" fill="${INK}" stroke="#fff" stroke-width="${7*u}" stroke-linejoin="round" paint-order="stroke">${t}</text>`;
+  for(const i of all)h+=`<rect x="${X(i)*S+1.5}" y="${Y(i)*S+1.5}" width="93" height="93" fill="${!last&&i===CUR?BLUE:FILL[depth(X(i),Y(i))]}" ${!last&&i!==CUR&&snap.st[i]!==2?'opacity=".35"':''}/>`;
+  const c=at(CUR),a=at(A),b=at(B);
+  if(z){const q=px(spot(A,B,s));
+    if(k===1)h+=line([c,a],BLUE,9)+line([c,b],BLUE,9);
+    else h+=line([a,b],TEAL,12)+line([c,q],INK,8);
+    for(const[p,t]of[[a,'A'],[b,'B']])h+=dot(p,26,BLUE)+`<text x="${p[0]}" y="${p[1]+11*u}" text-anchor="middle" font-size="${32*u}" font-weight="700" fill="#fff">${t}</text>`;
+    if(k===2)h+=dot(q,19,YEL,INK);
+    h+=dot(c,12,'#fff')}
+  if(last){h+=line(R.x.map(px),NAVY,13)+line(R.e.map(px),TEAL,9);
+    for(const p of R.e)if(p.some(v=>Math.abs(v-Math.round(v))>1e-6))h+=dot(px(p),13,YEL,INK)}
+  const g=at(GOAL);h+=dot(g,16,INK)+word(g,'Goal',28,12,'start');
+  if(!z)h+=dot(at(START),16,INK)+word(at(START),'Start',-36,54,'start');
+  $('map').innerHTML=h}
+
+/* Camera: whole map, or close on the example */
+const FULL=[0,0,1248,864],NEARBY=[6*S,.7*S,6*S,6*S*864/1248];let cam=[...FULL],raf=0;
+function look(to){cancelAnimationFrame(raf);const from=[...cam],t0=performance.now(),ms=matchMedia('(prefers-reduced-motion:reduce)').matches?0:600;
+  const go=t=>{const q=ms?Math.min(1,Math.max(0,(t-t0)/ms)):1,e=q*q*(3-2*q);cam=from.map((v,i)=>v+(to[i]-v)*e);$('map').setAttribute('viewBox',cam.join(' '));if(q<1)raf=requestAnimationFrame(go)};go(t0)}
+
+const tr=(name,r,c='')=>`<tr class="${c}"><th scope="row">${name}</th><td>${f2(r.dc)}</td><td>${f2(r.ti)}</td><td>${f2(r.t)}</td></tr>`;
+const table=p=>`<table><thead><tr><th>Aim at</th><th>Cost to<br>get there</th><th>Cost from there<br>to the goal</th><th>Total</th></tr></thead><tbody>${tr('A',on(0))+tr('B',on(1))+(p?tr('Yellow point',on(s),'hot'):'')}</tbody></table>`;
+function curve(){const P=[...Array(101).keys()].map(i=>on(i/100)),hi=P[0].t,lo=on(LOW).t,gx=v=>50+v*400,gy=t=>24+56*(hi-t)/(hi-lo),low=Math.abs(s-LOW)<.005;
+  const t=(x,y,v,o='')=>`<text x="${x}" y="${y}" font-size="17" text-anchor="middle" fill="${INK}" ${o}>${v}</text>`;
+  return`<path d="M50 24H450" stroke="#b5bab3" stroke-dasharray="5 5"/><polyline points="${P.filter(p=>p.s<=seen+1e-9).map(p=>gx(p.s)+','+gy(p.t)).join(' ')}" fill="none" stroke="${TEAL}" stroke-width="4"/>`+t(20,30,'A','font-weight="600"')+t(480,30,'B','font-weight="600"')
+   +`<circle cx="${gx(s)}" cy="${gy(on(s).t)}" r="9" fill="${YEL}" stroke="${INK}" stroke-width="2.5"/>`+t(low?gx(s):250,112,low?`Lowest total: ${f2(on(s).t)}`:'Lower on this curve means cheaper (height exaggerated)',low?'font-weight="600"':'style="fill:#5b6159;font-size:15px"')}
+function slide(v){s=v;seen=Math.max(seen,v);map();$('tb').innerHTML=table(1);$('curve').innerHTML=curve();formula()}
+
+function panel(){const p=$('panel');
+  if(k===0)p.innerHTML='';
+  if(k===1)p.innerHTML=table();
+  if(k===2){p.innerHTML='<div id="tb"></div><input type="range" id="s" min="0" max="100" value="0" aria-label="Position between A and B"><svg id="curve" viewBox="0 0 500 120" role="img" aria-label="Total cost at each position between A and B"></svg><button id="low">Show the lowest point</button>';
+    $('s').oninput=e=>slide(e.target.value/100);$('low').onclick=()=>{seen=1;$('s').value=LOW*100;slide(LOW)};slide(0)}
+  if(k===3)p.innerHTML=`<table><thead><tr><th>Route</th><th>Cost from start to goal</th></tr></thead><tbody><tr><th scope="row"><i class="ln" style="color:var(--n)"></i>Cell centers only</th><td>${f2(COST.x)}</td></tr><tr><th scope="row"><i class="ln" style="color:var(--e)"></i>Points between cells</th><td>${f2(COST.e)}</td></tr></tbody></table>`}
+/* The interpolation in words, with the numbers at the current slider position */
+function formula(){const w=Math.round(s*100),part=(p,c,n)=>`<span>${p}% × ${f2(snap.T[c])}<small>${n}’s cost to the goal</small></span>`;
+  $('formula').innerHTML=`<p>Cost from the yellow point to the goal:</p><div class="f">${part(100-w,A,'A')}<i style="font-style:normal">+</i>${part(w,B,'B')}<i style="font-style:normal">=</i><b>${f2(on(s).ti)}</b></div>`}
+function show(n){k=Math.max(0,Math.min(STEPS.length-1,n));s=seen=0;const f=STEPS[k];
+  $('title').textContent=f.title;$('say').innerHTML=f.say;$('count').textContent=`${k+1} of ${STEPS.length}`;
+  $('formula').hidden=k!==2;$('back').disabled=k===0;$('next').disabled=k===STEPS.length-1;map();panel();look(f.zoom?NEARBY:FULL)}
+$('next').onclick=()=>show(k+1);$('back').onclick=()=>show(k-1);
+addEventListener('keydown',e=>{if(e.target.type==='range')return;if(e.key==='ArrowRight'&&k<STEPS.length-1)show(k+1);if(e.key==='ArrowLeft'&&k>0)show(k-1)});
+show(0);
+}
+</script>
+</body>
+</html>
