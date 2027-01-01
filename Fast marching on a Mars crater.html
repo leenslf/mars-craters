@@ -30,8 +30,11 @@ tr>:first-child{text-align:left;padding-left:8px}tr>:last-child{width:19%}
 tr.cur td{background:var(--a);color:#fff}tr.hot td{background:#f8e9e1}
   .scroll{overflow-x:auto}
 #eq{min-height:3em;margin:10px 0 0}
-@media(max-width:900px){main{grid-template-columns:minmax(0,1fr);padding:14px}}
-@media(max-width:600px){table{font-size:15px;min-width:500px}tr>:first-child{padding-left:4px}button{padding:0 11px}}
+@media(max-width:900px) and (orientation:portrait){main{grid-template-columns:minmax(0,1fr);padding:14px}}
+@media(max-width:600px) and (orientation:portrait){table{font-size:15px;min-width:500px}tr>:first-child{padding-left:4px}button{padding:0 11px}}
+/* Slide fit: a fixed 16:9 canvas, scaled to the frame, so nothing scrolls. Portrait screens (phones) keep the normal layout. */
+@media(orientation:landscape){html,body{height:100%;overflow:hidden}
+main{position:absolute;left:50%;top:50%;width:1400px;height:787.5px;max-width:none;margin:0;align-content:center;transform:translate(-50%,-50%) scale(var(--fit,1))}}
 </style>
 </head>
 <body>
@@ -148,6 +151,10 @@ $('seek').max=F.length;$('seek').oninput=e=>{stop();show(e.target.value-1)};
 show(0);
 window.__sim={F,C,T,st,path,show,START,GOAL};
 }
+</script>
+<script>
+/* Slide fit: scale the 16:9 canvas to the frame */
+{const fit=()=>document.documentElement.style.setProperty('--fit',Math.min(innerWidth/1400,innerHeight/787.5));addEventListener('resize',fit);fit()}
 </script>
 </body>
 </html>

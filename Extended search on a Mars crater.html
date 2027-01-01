@@ -34,8 +34,11 @@ tr.cur td{background:var(--a);color:#fff}tr.adj td{background:#dfe8fd}tr.far td{
 #eq{min-height:4.2em;margin:10px 0 0}
 .rate{margin:12px 0 0;font-size:16px}.rate b{white-space:nowrap}
 label{display:inline-flex;align-items:center;gap:8px;min-height:44px;margin-left:8px;cursor:pointer}label input{width:20px;height:20px;accent-color:#bb4a22;margin:0}#nbp{accent-color:var(--a)}
-@media(max-width:900px){main{grid-template-columns:minmax(0,1fr);padding:14px}}
-@media(max-width:600px){table{font-size:15px;min-width:500px}tr>:first-child{padding-left:4px}button{padding:0 11px}}
+@media(max-width:900px) and (orientation:portrait){main{grid-template-columns:minmax(0,1fr);padding:14px}}
+@media(max-width:600px) and (orientation:portrait){table{font-size:15px;min-width:500px}tr>:first-child{padding-left:4px}button{padding:0 11px}}
+/* Slide fit: a fixed 16:9 canvas, scaled to the frame, so nothing scrolls. Portrait screens (phones) keep the normal layout. */
+@media(orientation:landscape){html,body{height:100%;overflow:hidden}
+main{position:absolute;left:50%;top:50%;width:1400px;height:787.5px;max-width:none;margin:0;align-content:center;transform:translate(-50%,-50%) scale(var(--fit,1))}}
 </style>
 </head>
 <body>
@@ -182,6 +185,10 @@ $('seek').max=F.length;$('seek').oninput=e=>{stop();show(e.target.value-1)};
 show(0);
 window.__sim={F,T,st,EXT,cost,demo,show,xy,START,world:all.map(i=>depth(X(i),Y(i)))};
 }
+</script>
+<script>
+/* Slide fit: scale the 16:9 canvas to the frame */
+{const fit=()=>document.documentElement.style.setProperty('--fit',Math.min(innerWidth/1400,innerHeight/787.5));addEventListener('resize',fit);fit()}
 </script>
 </body>
 </html>

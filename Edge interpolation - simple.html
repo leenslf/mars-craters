@@ -34,7 +34,10 @@ button{font:inherit;min-height:46px;padding:0 20px;border:1px solid #b5bab3;bord
 button:disabled{color:#73796f;border-color:var(--line);cursor:default}
 #next:not(:disabled){background:var(--ink);border-color:var(--ink);color:#fff}
 :focus-visible{outline:3px solid #8fb0f0;outline-offset:2px}
-@media(max-width:900px){main{grid-template-columns:minmax(0,1fr);padding:16px}h1{font-size:25px}h1,#say,#panel{min-height:0}body{font-size:17px}}
+@media(max-width:900px) and (orientation:portrait){main{grid-template-columns:minmax(0,1fr);padding:16px}h1{font-size:25px}h1,#say,#panel{min-height:0}body{font-size:17px}}
+/* Slide fit: a fixed 16:9 canvas, scaled to the frame, so nothing scrolls. Portrait screens (phones) keep the normal layout. */
+@media(orientation:landscape){html,body{height:100%;overflow:hidden}
+main{position:absolute;left:50%;top:50%;width:1400px;height:787.5px;max-width:none;margin:0;align-content:center;transform:translate(-50%,-50%) scale(var(--fit,1))}}
 </style>
 </head>
 <body>
@@ -180,6 +183,10 @@ $('next').onclick=()=>show(k+1);$('back').onclick=()=>show(k-1);
 addEventListener('keydown',e=>{if(e.target.type==='range')return;if(e.key==='ArrowRight'&&k<STEPS.length-1)show(k+1);if(e.key==='ArrowLeft'&&k>0)show(k-1)});
 show(0);
 }
+</script>
+<script>
+/* Slide fit: scale the 16:9 canvas to the frame */
+{const fit=()=>document.documentElement.style.setProperty('--fit',Math.min(innerWidth/1400,innerHeight/787.5));addEventListener('resize',fit);fit()}
 </script>
 </body>
 </html>

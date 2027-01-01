@@ -18,7 +18,10 @@ a:hover b{text-decoration:underline}
 b{display:block;font-weight:600}
 span{color:var(--mute);font-size:16px}
 :focus-visible{outline:3px solid #8fb0f0;outline-offset:2px}
-@media(max-width:900px){main{padding:32px 16px}h1{font-size:25px}body{font-size:17px}}
+@media(max-width:900px) and (orientation:portrait){main{padding:32px 16px}h1{font-size:25px}body{font-size:17px}}
+/* Slide fit: a fixed 16:9 canvas, scaled to the frame, so nothing scrolls. Portrait screens (phones) keep the normal layout. */
+@media(orientation:landscape){html,body{height:100%;overflow:hidden}
+main{position:absolute;left:50%;top:50%;width:1120px;height:630px;max-width:none;margin:0;align-content:center;transform:translate(-50%,-50%) scale(var(--fit,1))}}
 </style>
 </head>
 <body>
@@ -31,5 +34,9 @@ span{color:var(--mute);font-size:16px}
   <li><a href="Edge%20interpolation%20-%20simple.html"><b>Edge interpolation</b><span>Step by step: the cost from a point between two cells</span></a></li>
 </ul>
 </main>
+<script>
+/* Slide fit: scale the 16:9 canvas to the frame */
+{const fit=()=>document.documentElement.style.setProperty('--fit',Math.min(innerWidth/1120,innerHeight/630));addEventListener('resize',fit);fit()}
+</script>
 </body>
 </html>
