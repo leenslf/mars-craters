@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Path planning on a Mars crater</title>
+<style>
+:root{--ink:#1c241d;--mute:#5b6159;--line:#e3e6e0}
+*{box-sizing:border-box}
+body{margin:0;background:#fff;color:var(--ink);color-scheme:light;font:19px/1.45 -apple-system,"Segoe UI",Helvetica,Arial,sans-serif}
+main{max-width:720px;margin:auto;padding:64px 24px}
+h1{font-size:32px;line-height:1.15;margin:0 0 28px;font-weight:600;text-wrap:balance}
+ul{list-style:none;margin:0;padding:0;border-top:1px solid var(--line)}
+li{border-bottom:1px solid var(--line)}
+a{display:block;padding:18px 6px;color:inherit;text-decoration:none}
+a:hover{background:#f5f7f2}
+a:hover b{text-decoration:underline}
+b{display:block;font-weight:600}
+span{color:var(--mute);font-size:16px}
+:focus-visible{outline:3px solid #8fb0f0;outline-offset:2px}
+@media(max-width:900px){main{padding:32px 16px}h1{font-size:25px}body{font-size:17px}}
+</style>
+</head>
+<body>
+<main>
+<h1>Path planning on a Mars crater</h1>
+<ul>
+  <li><a href="Fast%20marching%20on%20a%20Mars%20crater.html"><b>Fast marching</b><span>Each cell has one cost, whatever the direction of travel</span></a></li>
+  <li><a href="Ordered%20upwind%20on%20a%20Mars%20crater.html"><b>Ordered upwind</b><span>Climbing costs more than descending</span></a></li>
+  <li><a href="Extended%20search%20on%20a%20Mars%20crater.html"><b>Extended search</b><span>Accepted cells need not touch the candidate</span></a></li>
+  <li><a href="Edge%20interpolation%20-%20simple.html"><b>Edge interpolation</b><span>Step by step: the cost from a point between two cells</span></a></li>
+</ul>
+</main>
+</body>
+</html>
